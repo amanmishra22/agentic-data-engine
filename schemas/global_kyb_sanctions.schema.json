@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GlobalCounterpartyKybSanctionsFeed",
+  "description": "Vendor-neutral Draft 2020-12 schema for global Legal Entity Identifier (LEI) verification, Level-2 corporate parent ownership checks (50% Rule), and sovereign sanctions screening (SDN & Consolidated Non-SDN).",
+  "type": "object",
+  "properties": {
+    "query": { "type": "string" },
+    "lei": { "type": ["string", "null"] },
+    "legalName": { "type": ["string", "null"] },
+    "entityStatus": { "type": "string" },
+    "registrationStatus": { "type": "string" },
+    "jurisdictionCountry": { "type": ["string", "null"] },
+    "directParentLei": { "type": ["string", "null"] },
+    "directParentName": { "type": ["string", "null"] },
+    "ultimateParentLei": { "type": ["string", "null"] },
+    "ultimateParentName": { "type": ["string", "null"] },
+    "parentSanctionsRisk": { "type": "string", "enum": ["CLEAR", "POTENTIAL_MATCH", "HIGH_MATCH", "NOT_CHECKED"] },
+    "parentSanctionsAlert": { "type": "boolean" },
+    "ofacSanctionsRisk": { "type": "string", "enum": ["CLEAR", "POTENTIAL_MATCH", "HIGH_MATCH", "NOT_CHECKED"] },
+    "ofacMatchCount": { "type": "integer", "minimum": 0 },
+    "sanctionsPrograms": { "type": "array", "items": { "type": "string" } },
+    "listsScreened": { "type": "array", "items": { "type": "string" } },
+    "kybComplianceScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "complianceDecision": { "type": "string", "enum": ["APPROVE", "REVIEW", "BLOCK"] },
+    "complianceFlags": { "type": "array", "items": { "type": "string" } },
+    "evidenceHash": { "type": ["string", "null"] },
+    "screenedAt": { "type": "string", "format": "date-time" },
+    "error": { "type": ["string", "null"] }
+  },
+  "required": ["query", "ofacSanctionsRisk", "kybComplianceScore", "complianceDecision"]
+}

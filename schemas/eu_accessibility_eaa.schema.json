@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "EuAccessibilityEaaAuditFeed",
+  "description": "Vendor-neutral Draft 2020-12 schema for multi-page EU Accessibility Act (Directive EU 2019/882 / EN 301 549) and WCAG 2.2 AA deterministic exposure scoring.",
+  "type": "object",
+  "properties": {
+    "url": { "type": "string", "format": "uri" },
+    "domain": { "type": ["string", "null"] },
+    "pagesScanned": { "type": "integer", "minimum": 0 },
+    "eaaComplianceScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "legalExposureTier": { "type": "string", "enum": ["LOW", "MODERATE", "HIGH", "SEVERE", "UNREACHABLE"] },
+    "complianceDecision": { "type": "string", "enum": ["APPROVE", "REVIEW", "BLOCK"] },
+    "hasAccessibilityStatement": { "type": "boolean" },
+    "accessibilityStatementLanguage": { "type": ["string", "null"] },
+    "totalViolations": { "type": "integer", "minimum": 0 },
+    "criticalViolations": { "type": "integer", "minimum": 0 },
+    "seriousViolations": { "type": "integer", "minimum": 0 },
+    "lowContrastInlineElements": { "type": "integer", "minimum": 0 },
+    "focusOutlineSuppressed": { "type": "boolean" },
+    "brokenAriaReferences": { "type": "integer", "minimum": 0 },
+    "missingAutocompleteInputs": { "type": "integer", "minimum": 0 },
+    "en301549ClausesTriggered": { "type": "array", "items": { "type": "string" } },
+    "remediationPlan": { "type": "array", "items": { "type": "string" } },
+    "evidenceHash": { "type": ["string", "null"] },
+    "auditedAt": { "type": "string", "format": "date-time" },
+    "error": { "type": ["string", "null"] }
+  },
+  "required": ["url", "eaaComplianceScore", "legalExposureTier", "complianceDecision"]
+}

@@ -6,6 +6,7 @@
   "properties": {
     "state": { "type": "string", "minLength": 2, "maxLength": 2 },
     "registrySource": { "type": "string" },
+    "registryUrl": { "type": ["string", "null"] },
     "licenseNumber": { "type": "string" },
     "businessName": { "type": "string" },
     "ownerOrPrincipal": { "type": ["string", "null"] },
@@ -26,6 +27,7 @@
     "trustScore": { "type": "integer", "minimum": 0, "maximum": 100 },
     "underwritingDecision": { "type": "string", "enum": ["APPROVE", "REVIEW", "REJECT"] },
     "complianceFlags": { "type": "array", "items": { "type": "string" } },
+    "evidenceHash": { "type": ["string", "null"] },
     "verifiedAt": { "type": "string", "format": "date-time" },
     "error": { "type": ["string", "null"] }
   },

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HealthcareProviderExclusionFeed",
+  "description": "Vendor-neutral Draft 2020-12 schema for US healthcare clinician and organization NPI registry verification, federal HHS OIG LEIE exclusion screening, Authorized Official cross-checks (SSA 1128(b)(8)), state Medicaid exclusion screening, and DOB corroboration.",
+  "type": "object",
+  "properties": {
+    "query": { "type": "string" },
+    "npi": { "type": ["string", "null"] },
+    "enumerationType": { "type": "string" },
+    "npiStatus": { "type": "string" },
+    "providerName": { "type": ["string", "null"] },
+    "primarySpecialty": { "type": ["string", "null"] },
+    "practiceState": { "type": ["string", "null"] },
+    "authorizedOfficialName": { "type": ["string", "null"] },
+    "authorizedOfficialOigAlert": { "type": "boolean" },
+    "oigExclusionRisk": { "type": "string", "enum": ["CLEAR", "POTENTIAL_MATCH", "HIGH_MATCH", "EXCLUDED_EXACT_NPI", "NOT_CHECKED"] },
+    "oigMatchCount": { "type": "integer", "minimum": 0 },
+    "nyOmigRisk": { "type": "string", "enum": ["CLEAR", "POTENTIAL_MATCH", "HIGH_MATCH", "EXCLUDED_EXACT_NPI", "NOT_CHECKED"] },
+    "nyOmigMatchCount": { "type": "integer", "minimum": 0 },
+    "samExclusionRisk": { "type": "string", "enum": ["CLEAR", "POTENTIAL_MATCH", "HIGH_MATCH", "NOT_CHECKED"] },
+    "listsScreened": { "type": "array", "items": { "type": "string" } },
+    "complianceScore": { "type": "integer", "minimum": 0, "maximum": 100 },
+    "complianceDecision": { "type": "string", "enum": ["APPROVE", "REVIEW", "BLOCK"] },
+    "complianceFlags": { "type": "array", "items": { "type": "string" } },
+    "evidenceHash": { "type": ["string", "null"] },
+    "screenedAt": { "type": "string", "format": "date-time" },
+    "error": { "type": ["string", "null"] }
+  },
+  "required": ["query", "oigExclusionRisk", "complianceScore", "complianceDecision"]
+}

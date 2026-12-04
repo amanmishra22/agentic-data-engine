@@ -1,11 +1,14 @@
 """
 Autonomous Multi-Domain Compliance, Financial & Regulatory Triage Engine
-Built with LangGraph to ingest Draft 2020-12 JSON feeds across five domains:
-  1. B2B Web Accessibility, Security & Privacy Compliance
+Built with LangGraph to ingest Draft 2020-12 JSON feeds across eight domains:
+  1. B2B Web Accessibility, TLS/SSL, DNS SPF/DMARC, Security & Privacy Compliance
   2. Multi-Page Financial PDF Table & Balance Reconciliation
   3. Multi-State Contractor KYB, Bond & Insurance Underwriting
   4. Public Procurement Tender & Deadline Urgency Triage
   5. Real Estate Regulatory Registration & Completion Diligence
+  6. Global Counterparty KYB (GLEIF LEI), 50% Parent Ownership & Sovereign Sanctions
+  7. EU Accessibility Act (EAA / EN 301 549) & WCAG 2.2 AA Legal Exposure
+  8. US Healthcare Provider NPI, Federal OIG LEIE & State Medicaid Exclusion Screening
 """
 
 from typing import Any, Dict, List
@@ -24,7 +27,13 @@ except ImportError:
 # Domain Detection Helper
 # ---------------------------------------------------------------------------
 def detect_record_domain(item: Dict[str, Any]) -> str:
-    """Deterministically route an incoming JSON record to one of the 5 schema domains."""
+    """Deterministically route an incoming JSON record to one of the 8 schema domains."""
+    if "oigExclusionRisk" in item and ("npi" in item or "npiStatus" in item):
+        return "healthcare_provider_exclusion"
+    if "ofacSanctionsRisk" in item and "kybComplianceScore" in item:
+        return "global_kyb_sanctions"
+    if "eaaComplianceScore" in item and "legalExposureTier" in item:
+        return "eu_accessibility_eaa"
     if "reconciliationStatus" in item and "documentUrl" in item:
         return "financial_reconciliation"
     if "licenseNumber" in item and "underwritingDecision" in item:
@@ -83,6 +92,24 @@ def ingest_and_validate(state: PipelineState) -> Dict[str, Any]:
                 anomalies.append({"id": item.get("registrationNumber"), "domain": domain, "reason": "Invalid RERA score"})
                 continue
 
+        elif domain == "global_kyb_sanctions":
+            k_score = item.get("kybComplianceScore", -1)
+            if not item.get("query") or not (0 <= k_score <= 100):
+                anomalies.append({"id": item.get("query"), "domain": domain, "reason": "Invalid kybComplianceScore"})
+                continue
+
+        elif domain == "eu_accessibility_eaa":
+            e_score = item.get("eaaComplianceScore", -1)
+            if not item.get("url") or not (0 <= e_score <= 100):
+                anomalies.append({"id": item.get("url"), "domain": domain, "reason": "Invalid eaaComplianceScore"})
+                continue
+
+        elif domain == "healthcare_provider_exclusion":
+            h_score = item.get("complianceScore", -1)
+            if not item.get("query") or not (0 <= h_score <= 100):
+                anomalies.append({"id": item.get("query"), "domain": domain, "reason": "Invalid healthcare complianceScore"})
+                continue
+
         enriched = dict(item)
         enriched["_domain"] = domain
         valid.append(enriched)
@@ -99,7 +126,7 @@ def ingest_and_validate(state: PipelineState) -> Dict[str, Any]:
 # Node 2: Cross-Domain Risk, Discrepancy & Opportunity Scoring
 # ---------------------------------------------------------------------------
 def prioritize_vulnerabilities(state: PipelineState) -> Dict[str, Any]:
-    """Flags high-priority compliance gaps, ledger discrepancies, underwriting blocks, and closing tenders."""
+    """Flags high-priority compliance gaps, sanctions hits, healthcare exclusions, math deltas, and deadlines."""
     valid = state.get("validated_records", [])
     prioritized: List[Dict[str, Any]] = []
 
@@ -110,18 +137,20 @@ def prioritize_vulnerabilities(state: PipelineState) -> Dict[str, Any]:
             score = record.get("complianceScore", 100)
             sec_score = record.get("securityScore", 100)
             a11y_score = record.get("accessibilityScore", 100)
-            if score < 75 or sec_score < 40 or a11y_score < 60:
+            ssl_bad = record.get("sslValid") is False
+            if score < 75 or sec_score < 40 or a11y_score < 60 or ssl_bad:
                 prioritized.append({
                     "domain": domain,
                     "entityId": record["url"],
-                    "severity": "CRITICAL" if (score < 50 or sec_score < 40) else "HIGH",
-                    "urgency": "IMMEDIATE" if score < 50 else "SCHEDULED",
-                    "priorityRank": score,
+                    "severity": "CRITICAL" if (score < 50 or sec_score < 40 or ssl_bad) else "HIGH",
+                    "urgency": "IMMEDIATE" if (score < 50 or ssl_bad) else "SCHEDULED",
+                    "priorityRank": 5 if ssl_bad else score,
                     "details": {
                         "missingSecurity": [
-                            k for k in ("hasHSTS", "hasCSP", "hasXFrameOptions")
-                            if not record.get(k, True)
+                            k for k in ("hasHSTS", "hasCSP", "hasXFrameOptions", "hasSPF", "hasDMARC")
+                            if record.get(k) is False
                         ],
+                        "sslValid": record.get("sslValid"),
                         "imagesMissingAlt": record.get("imagesMissingAlt", 0),
                         "contacts": record.get("emails", []),
                     },
@@ -138,6 +167,7 @@ def prioritize_vulnerabilities(state: PipelineState) -> Dict[str, Any]:
                     "urgency": "IMMEDIATE",
                     "priorityRank": 5,
                     "details": {
+                        "vendorName": record.get("vendorName"),
                         "declaredTotal": record.get("declaredTotal"),
                         "calculatedTotal": record.get("calculatedTotal"),
                         "discrepancyDelta": record.get("discrepancyDelta"),
@@ -194,6 +224,59 @@ def prioritize_vulnerabilities(state: PipelineState) -> Dict[str, Any]:
                     },
                 })
 
+        elif domain == "global_kyb_sanctions":
+            decision = record.get("complianceDecision", "REVIEW")
+            if decision in ("BLOCK", "REVIEW") or record.get("parentSanctionsAlert"):
+                prioritized.append({
+                    "domain": domain,
+                    "entityId": record.get("lei") or record["query"],
+                    "severity": "CRITICAL" if decision == "BLOCK" else "HIGH",
+                    "urgency": "IMMEDIATE" if decision == "BLOCK" else "SCHEDULED",
+                    "priorityRank": 1 if decision == "BLOCK" else record.get("kybComplianceScore", 50),
+                    "details": {
+                        "legalName": record.get("legalName") or record["query"],
+                        "ofacSanctionsRisk": record.get("ofacSanctionsRisk"),
+                        "parentSanctionsAlert": record.get("parentSanctionsAlert", False),
+                        "directParentName": record.get("directParentName"),
+                        "sanctionsPrograms": record.get("sanctionsPrograms", []),
+                    },
+                })
+
+        elif domain == "eu_accessibility_eaa":
+            tier = record.get("legalExposureTier", "LOW")
+            if tier in ("SEVERE", "HIGH", "MODERATE"):
+                prioritized.append({
+                    "domain": domain,
+                    "entityId": record["url"],
+                    "severity": "CRITICAL" if tier == "SEVERE" else "HIGH",
+                    "urgency": "IMMEDIATE" if tier == "SEVERE" else "SCHEDULED",
+                    "priorityRank": record.get("eaaComplianceScore", 50),
+                    "details": {
+                        "legalExposureTier": tier,
+                        "totalViolations": record.get("totalViolations", 0),
+                        "hasAccessibilityStatement": record.get("hasAccessibilityStatement", False),
+                        "en301549ClausesTriggered": record.get("en301549ClausesTriggered", []),
+                    },
+                })
+
+        elif domain == "healthcare_provider_exclusion":
+            decision = record.get("complianceDecision", "REVIEW")
+            if decision in ("BLOCK", "REVIEW") or record.get("authorizedOfficialOigAlert"):
+                prioritized.append({
+                    "domain": domain,
+                    "entityId": record.get("npi") or record["query"],
+                    "severity": "CRITICAL" if decision == "BLOCK" else "HIGH",
+                    "urgency": "IMMEDIATE" if decision == "BLOCK" else "SCHEDULED",
+                    "priorityRank": 1 if decision == "BLOCK" else record.get("complianceScore", 50),
+                    "details": {
+                        "providerName": record.get("providerName") or record["query"],
+                        "oigExclusionRisk": record.get("oigExclusionRisk"),
+                        "nyOmigRisk": record.get("nyOmigRisk"),
+                        "authorizedOfficialOigAlert": record.get("authorizedOfficialOigAlert", False),
+                        "complianceFlags": record.get("complianceFlags", []),
+                    },
+                })
+
     prioritized.sort(key=lambda x: x["priorityRank"])
     return {"prioritized_targets": prioritized}
 
@@ -202,7 +285,7 @@ def prioritize_vulnerabilities(state: PipelineState) -> Dict[str, Any]:
 # Node 3: Deterministic Action & Remediation Payload Generator
 # ---------------------------------------------------------------------------
 def generate_remediation_payloads(state: PipelineState) -> Dict[str, Any]:
-    """Generates structured downstream ERP, CRM, Bid-Desk, and Compliance payloads."""
+    """Generates structured downstream ERP, AML, Healthcare, SecOps, Bid-Desk, and Legal payloads."""
     targets = state.get("prioritized_targets", [])
     payloads: List[Dict[str, Any]] = []
 
@@ -214,10 +297,14 @@ def generate_remediation_payloads(state: PipelineState) -> Dict[str, Any]:
 
         if domain == "b2b_compliance":
             channel = "SECOPS_AND_WCAG_QUEUE"
+            if det.get("sslValid") is False:
+                actions.append("Renew or repair TLS/SSL certificate immediately.")
             if "hasHSTS" in det.get("missingSecurity", []):
                 actions.append("Configure Strict-Transport-Security header (max-age=31536000; includeSubDomains).")
             if "hasCSP" in det.get("missingSecurity", []):
                 actions.append("Define Content-Security-Policy to mitigate Cross-Site Scripting (XSS).")
+            if "hasDMARC" in det.get("missingSecurity", []):
+                actions.append("Publish DNS DMARC policy to prevent domain email spoofing.")
             if det.get("imagesMissingAlt", 0) > 0:
                 actions.append(f"Add descriptive alt attributes to {det['imagesMissingAlt']} unlabelled visual assets.")
 
@@ -249,6 +336,34 @@ def generate_remediation_payloads(state: PipelineState) -> Dict[str, Any]:
                 f"to legal review due to: {', '.join(det.get('riskFlags', []))}."
             )
 
+        elif domain == "global_kyb_sanctions":
+            channel = "AML_SANCTIONS_ESCALATION_BUS"
+            parent_note = (
+                f" (50% Parent Alert: {det.get('directParentName')})"
+                if det.get("parentSanctionsAlert")
+                else ""
+            )
+            actions.append(
+                f"Freeze onboarding for '{det.get('legalName')}': OFAC={det.get('ofacSanctionsRisk')}{parent_note}; "
+                f"programs={', '.join(det.get('sanctionsPrograms', [])) or 'NONE'}."
+            )
+
+        elif domain == "eu_accessibility_eaa":
+            channel = "EAA_ACCESSIBILITY_REMEDIATION_QUEUE"
+            stmt_note = "" if det.get("hasAccessibilityStatement") else " Missing Annex V Accessibility Statement."
+            actions.append(
+                f"Remediation required ({det.get('legalExposureTier')} exposure, {det.get('totalViolations')} violations; "
+                f"clauses: {', '.join(det.get('en301549ClausesTriggered', []))}).{stmt_note}"
+            )
+
+        elif domain == "healthcare_provider_exclusion":
+            channel = "HEALTHCARE_CREDENTIALING_HOLD_QUEUE"
+            actions.append(
+                f"Halt federal/Medicaid billing for '{det.get('providerName')}': "
+                f"OIG={det.get('oigExclusionRisk')}, NY_OMIG={det.get('nyOmigRisk')}, "
+                f"AuthOfficialAlert={det.get('authorizedOfficialOigAlert')}."
+            )
+
         payloads.append({
             "domain": domain,
             "entityId": target["entityId"],
@@ -275,7 +390,7 @@ def generate_remediation_payloads(state: PipelineState) -> Dict[str, Any]:
 # Graph Builder
 # ---------------------------------------------------------------------------
 def build_compliance_agent():
-    """Builds and compiles the deterministic multi-domain LangGraph workflow."""
+    """Builds and compiles the deterministic 8-domain LangGraph workflow."""
     if StateGraph is None:
         raise RuntimeError("LangGraph is not installed. Install via `pip install langgraph`.")
 
@@ -301,9 +416,12 @@ if __name__ == "__main__":
             "accessibilityScore": 48,
             "securityScore": 25,
             "privacyScore": 40,
+            "sslValid": True,
             "hasHSTS": False,
             "hasCSP": False,
             "hasXFrameOptions": False,
+            "hasSPF": True,
+            "hasDMARC": False,
             "imagesTotal": 24,
             "imagesMissingAlt": 18,
             "emails": ["contact@vulnerable-portal.org"],
@@ -312,6 +430,7 @@ if __name__ == "__main__":
             "documentUrl": "https://docs.enterprise.example/invoices/inv-2026-884.pdf",
             "pageNumber": 1,
             "tableIndex": 0,
+            "vendorName": "Northwind Supply Corp.",
             "reconciliationStatus": "DISCREPANCY_DETECTED",
             "declaredTotal": 14850.00,
             "calculatedTotal": 14350.00,
@@ -352,9 +471,43 @@ if __name__ == "__main__":
             "riskTier": "MODERATE_RISK",
             "riskFlags": ["OFFICIAL_RERA_REGISTERED", "EXTENSION_GRANTED_DELAY_HISTORY"],
         },
+        {
+            "query": "549300EXAMPLEPARENT01",
+            "lei": "549300EXAMPLEPARENT01",
+            "legalName": "EXAMPLE SUBSIDIARY VENTURES B.V.",
+            "directParentName": "SANCTIONED HOLDING GROUP B.V.",
+            "parentSanctionsRisk": "HIGH_MATCH",
+            "parentSanctionsAlert": True,
+            "ofacSanctionsRisk": "HIGH_MATCH",
+            "sanctionsPrograms": ["UKRAINE-EO13662"],
+            "kybComplianceScore": 0,
+            "complianceDecision": "BLOCK",
+        },
+        {
+            "url": "https://shop.example-eu.com",
+            "pagesScanned": 3,
+            "eaaComplianceScore": 58,
+            "legalExposureTier": "HIGH",
+            "complianceDecision": "REVIEW",
+            "hasAccessibilityStatement": False,
+            "totalViolations": 9,
+            "en301549ClausesTriggered": ["9.1.1.1", "9.1.4.3", "9.2.4.7"],
+        },
+        {
+            "query": "1972900000",
+            "npi": "1972900000",
+            "npiStatus": "ACTIVE",
+            "providerName": "EXAMPLE RETAIL PHARMACY INC",
+            "oigExclusionRisk": "EXCLUDED_EXACT_NPI",
+            "nyOmigRisk": "EXCLUDED_EXACT_NPI",
+            "authorizedOfficialOigAlert": True,
+            "complianceScore": 0,
+            "complianceDecision": "BLOCK",
+            "complianceFlags": ["OIG_EXCLUDED_EXACT_NPI", "NY_OMIG_EXCLUDED_EXACT_NPI", "AUTHORIZED_OFFICIAL_OIG_MATCH_1128B8"],
+        },
     ]
 
-    print("[*] Executing Multi-Domain LangGraph Triage Pipeline...")
+    print("[*] Executing 8-Domain LangGraph Triage Pipeline...")
     state: PipelineState = {
         "raw_feed": sample_feed,
         "validated_records": [],
